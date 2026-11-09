@@ -18,19 +18,10 @@
       "path": "../../../vendor/schemastery"
     },
     {
-      "path": "../../core/agent"
-    },
-    {
       "path": "../sandbox"
     },
     {
       "path": "../../core/session"
-    },
-    {
-      "path": "../../core/system-prompt"
-    },
-    {
-      "path": "../../session/session-projection"
     }
   ]
 }

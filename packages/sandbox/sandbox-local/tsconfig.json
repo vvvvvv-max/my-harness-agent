@@ -18,19 +18,7 @@
       "path": "../../../vendor/schemastery"
     },
     {
-      "path": "../../../native/system/packages/entry"
-    },
-    {
-      "path": "../../llm/llm"
-    },
-    {
       "path": "../sandbox"
-    },
-    {
-      "path": "../sandbox-windows-acl"
-    },
-    {
-      "path": "../../core/session"
     }
   ]
 }

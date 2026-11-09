@@ -1,9 +1,8 @@
-/** Process-local assistant attempt framing and durable stream accumulation. */
+/** Process-local assistant stream accumulation for one model attempt. */
 
 import {
   AssistantStreamAccumulator,
   BlockAssembler,
-  LlmAttemptId,
   type AssistantStreamRecord,
   type ContentBlock,
   type FinishReason,
@@ -11,101 +10,17 @@ import {
   type StreamChunk,
   type TokenUsage,
 } from '@deepseek-ai/dsh-llm'
-import type { AssistantStreamFrame } from '@deepseek-ai/dsh-agent'
-import type { SessionEventMap, SessionId, SessionSeq } from '@deepseek-ai/dsh-session'
+import type { SessionEventMap } from '@deepseek-ai/dsh-session'
 
-/** Folds one model attempt into one compact stream plus ordered transient frames. */
+/** Folds one provider stream into the durable compact stream and final content blocks. */
 export class AssistantStreamAttempt {
   private readonly accumulator = new AssistantStreamAccumulator()
   private readonly assembler = new BlockAssembler()
-  private index = 0
-  private terminal = false
-  /** Attempt identity unique within this Agent lifecycle. */
-  readonly attemptId: LlmAttemptId
 
-  /** Whether this started attempt has emitted its terminal frame. */
-  get ended(): boolean { return this.terminal }
-
-  /**
-   * @param sessionId - identity embedded only in the Agent-lifecycle-local attempt id.
-   * @param attempt - attached-Session-local attempt counter.
-   * @param nextRevision - allocates the next emitted frame revision.
-   * @param turn - durable turn owning the request.
-   * @param step - durable step owning the request.
-   * @param emit - agent-scoped notification publisher.
-   */
-  constructor(
-    sessionId: SessionId,
-    attempt: number,
-    private readonly nextRevision: () => number,
-    readonly turn: number,
-    readonly step: number,
-    private readonly emit: (frame: AssistantStreamFrame) => void,
-  ) {
-    this.attemptId = LlmAttemptId(`${sessionId}:${attempt}`)
-  }
-
-  /** Publish the opening marker before the first delivered chunk. */
-  start(): void {
-    this.emit({
-      type: 'start',
-      attemptId: this.attemptId,
-      revision: this.nextRevision(),
-      turn: this.turn,
-      step: this.step,
-    })
-  }
-
-  /** Snapshot one chunk once, then feed durable compaction, assembly, and live publication. */
+  /** Observe one provider chunk. */
   push(chunk: StreamChunk): void {
     const timed = this.accumulator.push({ time: Date.now(), chunk })
     this.assembler.push(timed.chunk)
-    this.emit({
-      type: 'chunk',
-      attemptId: this.attemptId,
-      revision: this.nextRevision(),
-      index: this.index++,
-      time: timed.time,
-      chunk: timed.chunk,
-    })
-  }
-
-  /**
-   * Publish terminal settlement after the matching durable event commits.
-   * @param eventType - durable settlement type.
-   * @param append - synchronous durable append returning its committed seq.
-   */
-  settle(
-    eventType: 'assistant/message' | 'assistant/attempt',
-    append: () => SessionSeq,
-  ): void {
-    let seq: SessionSeq
-    try {
-      seq = append()
-    } catch (error: unknown) {
-      this.abandon()
-      throw error
-    }
-    this.terminal = true
-    this.emit({
-      type: 'end',
-      attemptId: this.attemptId,
-      revision: this.nextRevision(),
-      index: this.index,
-      outcome: { kind: 'committed', eventType, seq },
-    })
-  }
-
-  /** Publish abandonment when no durable attempt event can be committed. */
-  abandon(): void {
-    this.terminal = true
-    this.emit({
-      type: 'end',
-      attemptId: this.attemptId,
-      revision: this.nextRevision(),
-      index: this.index,
-      outcome: { kind: 'abandoned' },
-    })
   }
 
   /** Exact compact stream for the final durable event. */

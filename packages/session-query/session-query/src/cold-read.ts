@@ -1,6 +1,5 @@
 /** One-shot cold session read through the handle-based persistence seam. */
 
-import { interruptedTurnClosers } from '@deepseek-ai/dsh-session'
 import type { SessionEvent, SessionHeader, SessionId, SessionLogOffset, SessionSeedEventState } from '@deepseek-ai/dsh-session'
 import type SessionPersistence from '@deepseek-ai/dsh-session-persistence'
 import type { SessionHandleReadResult } from '@deepseek-ai/dsh-session-persistence'
@@ -13,16 +12,15 @@ export interface ColdSessionLog {
   readonly header: SessionHeader
   /** Exact fork-inherited event count paired with {@link header}. */
   readonly inheritedEventCount: SessionLogOffset
-  /** Stored events plus deterministic in-memory closers for an interrupted final turn; nothing is written back. */
+  /** Stored events exactly as committed; no synthetic recovery events are added. */
   readonly events: SessionEvent[]
 }
 
 /**
  * Read one complete stored session log without taking ownership or mutating
- * storage: open a read handle, read the validated contiguous log, close the
- * handle, and append `interruptedTurnClosers` so a log whose writer crashed
- * mid-turn folds as a balanced transcript. Backend failures propagate
- * unmapped — each caller owns its error taxonomy.
+ * storage: open a read handle, read the validated contiguous log, and close
+ * the handle. Crash-tail repair is intentionally unsupported; backend
+ * failures propagate unmapped — each caller owns its error taxonomy.
  * @param persistence - the mounted persistence service.
  * @param sessionId - the stored session to read.
  * @param signal - optional cancellation for the open and read work.
@@ -52,6 +50,6 @@ export async function readColdSessionLog(
     eventState: read.eventState,
     header: handle.header,
     inheritedEventCount: handle.inheritedEventCount,
-    events: [...events, ...interruptedTurnClosers(events)],
+    events: [...events],
   }
 }

@@ -14,7 +14,6 @@ import type {
   ModelSelection,
   ModelSelectionProjectionState,
   InboxTarget,
-  InboxState,
   PreStepDecision,
   RequestErrorAction,
 } from '@deepseek-ai/dsh-agent'
@@ -31,24 +30,15 @@ import { assertNever, deepFreeze } from '@deepseek-ai/dsh-util-values'
 import type { Scope } from '@deepseek-ai/dsh-scope'
 import { createScope } from '@deepseek-ai/dsh-scope'
 import type { EpochHeader, RequestContext, Session, SessionId, SessionSeq, TurnEndReason, UserMessage } from '@deepseek-ai/dsh-session'
-import { canonicalHeader, headerEquals, ToolCallRecovery } from '@deepseek-ai/dsh-session'
+import { canonicalHeader, headerEquals } from '@deepseek-ai/dsh-session'
 import { joinContextSections, renderContextSections, renderPrompt } from '@deepseek-ai/dsh-system-prompt'
 import type { PromptAssembly } from '@deepseek-ai/dsh-system-prompt'
 import { ToolActivationError, ToolBatchExecutionError } from '@deepseek-ai/dsh-tools'
 import type { ResolvedToolSet } from '@deepseek-ai/dsh-tools'
 import type { Context } from '@deepseek-ai/cordis'
 import { ReactLoopInbox } from './inbox.ts'
-import { RuntimeContextProjection } from './runtime-context.ts'
+import { LoopContextProjection } from './runtime-context.ts'
 import { AssistantStreamAttempt } from './assistant-stream.ts'
-import { SystemPromptProjection } from './runtime-context.ts'
-
-/** Projected facts consumed by this driver; registration stays with the factory. */
-interface LoopProjections {
-  /** Current model selection, including pending changes. */
-  readonly modelSelection: () => ModelSelectionProjectionState
-  /** Current queued and claimed input. */
-  readonly inbox: () => InboxState
-}
 
 type Phase =
   | { kind: 'idle'; lastTurn: number }
@@ -61,6 +51,31 @@ type Phase =
   | { kind: 'running'; abort: AbortController; turn: number; step: number; wakeRequested: boolean }
 
 type StepEndReason = Extract<TurnEndReason, { kind: 'completed' | 'max-tokens' }>
+
+/** Read model-selection state directly from the session log. */
+function readModelSelection(session: Session): ModelSelectionProjectionState {
+  let lastUsed: ModelSelection | null = null
+  let pending: ModelSelection | null = null
+  const same = (left: ModelSelection | null, right: ModelSelection | null): boolean => left === right
+    || (left !== null && right !== null && left.provider === right.provider
+      && left.model === right.model && left.reasoningEffort === right.reasoningEffort)
+  for (const event of session.snapshotEvents()) {
+    if (event.type === 'model/selection') {
+      pending = { ...event.data }
+    } else if (event.type === 'request/header') {
+      const { config, adapterDefaults } = event.data.header
+      lastUsed = {
+        provider: config.provider,
+        model: config.model,
+        ...adapterDefaults?.reasoningEffort === true || config.reasoningEffort === undefined
+          ? {}
+          : { reasoningEffort: config.reasoningEffort },
+      }
+      if (same(pending, lastUsed)) pending = null
+    }
+  }
+  return { lastUsed, pending }
+}
 
 type PreparedStep =
   | { kind: 'reject' }
@@ -124,13 +139,7 @@ export class ReactLoopAgent implements Agent {
 
   /** Whether this loop instance has appended its initial/resume request anchor. */
   private requestHeaderLogged = false
-  /** Surface generation at attachment or the preceding built request. */
-  private requestSurfaceGeneration: number
-  private readonly runtimeContext: RuntimeContextProjection
-  /** Process-local revision of assistant frames for this attached Session. */
-  private assistantStreamRevision = 0
-  private assistantAttemptCounter = 0
-  private readonly systemPrompt: SystemPromptProjection
+  private readonly contextProjection: LoopContextProjection
   /** Identities fully frozen by this loop; weak references do not retain replaced history. */
   private readonly frozenMessages = new WeakSet<Message>()
 
@@ -139,18 +148,15 @@ export class ReactLoopAgent implements Agent {
     public readonly id: SessionId,
     public readonly options: AgentOptions,
     public readonly session: Session,
-    projections: LoopProjections,
     lastTurn: number,
   ) {
-    this.requestSurfaceGeneration = session.surface.contentGeneration
     this.dispatch = agentEvents(loopCtx, this)
     this.scope = createScope(loopCtx, this)
     this.ctx = this.scope.ctx
-    this.model = new AgentModel(projections.modelSelection, session, options)
-    this.inbox = new ReactLoopInbox(projections.inbox, session, this.dispatch)
+    this.model = new AgentModel(() => readModelSelection(session), session, options)
+    this.inbox = new ReactLoopInbox(session, this.dispatch)
     this.phase = { kind: 'idle', lastTurn }
-    this.runtimeContext = new RuntimeContextProjection(this.ctx, session)
-    this.systemPrompt = new SystemPromptProjection(session)
+    this.contextProjection = new LoopContextProjection(session)
   }
 
   get status(): AgentStatus {
@@ -295,14 +301,7 @@ export class ReactLoopAgent implements Agent {
       signal.throwIfAborted()
       const decision = await this.dispatch.waterfall(
         'agent/pre-step', { messages: claimed, ...position, signal, modelSelection: selection },
-        (): Promise<PreStepDecision> => {
-          const sections = renderContextSections(assembly)
-          const context = this.runtimeContext.project(joinContextSections(sections), sections)
-          return Promise.resolve<PreStepDecision>({
-            kind: 'enter',
-            messages: context === undefined ? claimed : [...claimed, context],
-          })
-        },
+        (): Promise<PreStepDecision> => Promise.resolve({ kind: 'enter', messages: claimed }),
       )
       signal.throwIfAborted()
       if (decision.kind === 'reject') {
@@ -314,13 +313,6 @@ export class ReactLoopAgent implements Agent {
       toolSet.dispose()
       throw error
     }
-  }
-
-  /** Whether the assembled tool schemas differ from the logged request header's. */
-  private toolsChanged(tools: PromptAssembly['tools']): boolean {
-    const baseline = this.session.requestHeader()
-    if (baseline === undefined) return false
-    return !headerEquals(baseline, canonicalHeader({ ...baseline, tools: [...tools] }))
   }
 
   /** Open one turn before claiming its first proposed step. */
@@ -360,10 +352,6 @@ export class ReactLoopAgent implements Agent {
           signal.throwIfAborted()
           this.session.append('step/start', { turn, step })
           phase.step = step
-          const toolRecovery = new ToolCallRecovery()
-          const stopRecovery = this.ctx.on('session/event', (session, event) => {
-            if (session === this.session) toolRecovery.observe(event)
-          })
           try {
             // max-tokens is sticky: once any step hits the ceiling, later steps
             // that complete normally must not downgrade the turn outcome.
@@ -371,20 +359,7 @@ export class ReactLoopAgent implements Agent {
             // max-tokens stays sticky: a later completed step must not
             // downgrade the turn outcome.
             if (turnEnds === null || turnEnds.kind !== 'max-tokens') turnEnds = stepEnd
-          } catch (error: unknown) {
-            try {
-              for (const event of toolRecovery.results()) {
-                this.session.append('tool/result', event.data, {
-                  surfaceOp: 'append',
-                  ...event.sourceEventSeqs === undefined ? {} : { sourceEventSeqs: event.sourceEventSeqs },
-                })
-              }
-            } catch (recoveryError: unknown) {
-              throw new AggregateError([error, recoveryError], 'Step failed and its pending tool results could not be recorded', { cause: error })
-            }
-            throw error
           } finally {
-            stopRecovery()
             this.session.append('step/end', { turn, step })
           }
         } finally {
@@ -447,49 +422,25 @@ export class ReactLoopAgent implements Agent {
         ...assembleContextFor(this, signal), modelSelection: decision.selection,
       })
       const sections = renderContextSections(currentContext)
-      const context = this.runtimeContext.project(joinContextSections(sections), sections)
       signal.throwIfAborted()
-      const startsRequestSeries = firstAttempt && decision.startsRequestSeries === true
-      const commits = this.systemPrompt.project(renderedPrompt, {
-        inHistory: preparedCall?.systemPromptUpdate === 'in-history',
-        startsSeries: startsRequestSeries
-          || this.requestSurfaceGeneration !== this.session.surface.contentGeneration
-          || (preparedCall?.toolUpdate === undefined && this.toolsChanged(assembly.tools)),
-      })
-      for (const { message, intent } of commits) {
-        this.session.append('system/message', { turn, step, message }, intent)
+      const systemPrompt = this.contextProjection.systemPrompt(renderedPrompt)
+      if (systemPrompt !== undefined) {
+        this.session.append('system/message', { turn, step, message: systemPrompt })
       }
-      let contextAdmitted = false
+      const context = this.contextProjection.runtimeContext(joinContextSections(sections), sections)
       if (firstAttempt) {
         for (const message of decision.messages) {
-          if (message.source.kind === 'runtime-context') {
-            if (context !== undefined && !contextAdmitted) {
-              this.session.append('user/message', context, { surfaceOp: 'append' })
-              contextAdmitted = true
-            }
-          } else {
-            this.session.append('user/message', message, { surfaceOp: 'append' })
-          }
+          this.session.append('user/message', message)
         }
       }
-      if (context !== undefined && !contextAdmitted) {
-        this.session.append('user/message', context, { surfaceOp: 'append' })
-      }
+      if (context !== undefined) this.session.append('user/message', context)
       firstAttempt = false
-      const request = this.buildRequest(config, preparedCall, assembly.tools, { turn, step }, startsRequestSeries, signal)
-      const live = new AssistantStreamAttempt(
-        this.session.id,
-        ++this.assistantAttemptCounter,
-        () => ++this.assistantStreamRevision,
-        turn,
-        step,
-        (frame) => { this.dispatch.emit('agent/assistant-stream', { frame }) },
-      )
+      const request = this.buildRequest(config, preparedCall, assembly.tools, { turn, step }, signal)
+      const live = new AssistantStreamAttempt()
       let started = false
       try {
         const stream = preparedCall?.stream(request) ?? this.loopCtx.llm.stream(request)
         signal.throwIfAborted()
-        live.start()
         started = true
         for await (const chunk of stream) {
           signal.throwIfAborted()
@@ -502,7 +453,7 @@ export class ReactLoopAgent implements Agent {
           if (signal.aborted) {
             const content = live.interruptedBlocks()
             if (content.length > 0) {
-              live.settle('assistant/message', () => this.session.append('assistant/message', {
+              this.session.append('assistant/message', {
                 turn,
                 step,
                 message: createAssistantMessage({
@@ -516,18 +467,12 @@ export class ReactLoopAgent implements Agent {
                 interrupted: true,
                 ...live.usage === undefined ? {} : { usage: live.usage },
                 stream: live.stream,
-              }, { surfaceOp: 'append' }).seq)
+              })
             } else {
-              live.settle(
-                'assistant/attempt',
-                () => this.session.append('assistant/attempt', { turn, step, stream: live.stream }).seq,
-              )
+              this.session.append('assistant/attempt', { turn, step, stream: live.stream })
             }
           } else {
-            live.settle(
-              'assistant/attempt',
-              () => this.session.append('assistant/attempt', { turn, step, stream: live.stream }).seq,
-            )
+            this.session.append('assistant/attempt', { turn, step, stream: live.stream })
           }
         } catch (settlementError: unknown) {
           throw new AggregateError(
@@ -541,10 +486,7 @@ export class ReactLoopAgent implements Agent {
       try {
         const finish = live.finish
         if (finish.kind === 'error' || finish.kind === 'aborted') {
-          live.settle(
-            'assistant/attempt',
-            () => this.session.append('assistant/attempt', { turn, step, stream: live.stream }).seq,
-          )
+          this.session.append('assistant/attempt', { turn, step, stream: live.stream })
           const action = await this.dispatch.waterfall(
             'agent/request-error', {
               turn,
@@ -571,16 +513,13 @@ export class ReactLoopAgent implements Agent {
             ...live.replayState !== undefined ? { replayState: live.replayState } : {},
           },
         })
-        live.settle(
-          'assistant/message',
-          () => this.session.append('assistant/message', {
-            turn,
-            step,
-            message,
-            ...live.usage === undefined ? {} : { usage: live.usage },
-            stream: live.stream,
-          }, { surfaceOp: 'append' }).seq,
-        )
+        this.session.append('assistant/message', {
+          turn,
+          step,
+          message,
+          ...live.usage === undefined ? {} : { usage: live.usage },
+          stream: live.stream,
+        })
         if (finish.kind === 'max-tokens') return { kind: 'max-tokens' }
 
         const toolCalls = message.content.filter(block => block.type === 'tool-call')
@@ -603,7 +542,6 @@ export class ReactLoopAgent implements Agent {
           throw error.cause
         }
       } catch (error: unknown) {
-        if (!live.ended) live.abandon()
         throw error
       }
     }
@@ -658,36 +596,27 @@ export class ReactLoopAgent implements Agent {
     preparedCall: PreparedLlmCall | undefined,
     tools: GenerateOptions['tools'] & object,
     position: { turn: number; step: number },
-    startsRequestSeries: boolean,
     signal: AbortSignal,
   ): GenerateOptions {
     const { session } = this
-    const surfaceGeneration = session.surface.contentGeneration
     const header = canonicalHeader({
       config,
       ...preparedCall === undefined ? {} : { adapterDefaults: preparedCall.adapterDefaults },
       ...tools.length > 0 ? { tools } : {},
     })
     const baseline = this.session.requestHeader()
-    const startsSeries = startsRequestSeries
-      || this.requestSurfaceGeneration !== surfaceGeneration
     let headerSeq: SessionSeq | undefined
     if (!this.requestHeaderLogged) {
-      // Compaction during the first resumed pre-step must still mark a new series.
       headerSeq = this.session.append('request/header', {
         header,
         reason: baseline === undefined ? 'initial' : 'resume',
-        ...startsSeries ? { startsSeries: true } : {},
       }).seq
       this.requestHeaderLogged = true
     } else if (baseline === undefined || !headerEquals(baseline, header)) {
       headerSeq = this.session.append('request/header', {
         header,
         reason: 'change',
-        ...startsSeries ? { startsSeries: true } : {},
       }).seq
-    } else if (startsSeries) {
-      this.session.append('request/header', { header, reason: 'series' })
     }
     if (baseline !== undefined && headerSeq !== undefined) {
       const previousNames = new Set(baseline.tools?.map(tool => tool.name))
@@ -704,8 +633,6 @@ export class ReactLoopAgent implements Agent {
         }, { surfaceOp: 'append' })
       }
     }
-    this.requestSurfaceGeneration = surfaceGeneration
-
     const contextWindow = preparedCall?.context?.contextWindow
     const systemPromptUpdate = preparedCall?.systemPromptUpdate
     const requestContext: RequestContext = {

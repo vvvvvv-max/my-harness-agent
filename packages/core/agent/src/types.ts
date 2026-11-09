@@ -56,13 +56,6 @@ export interface InboxWireState {
   readonly 'next-step': readonly JsonValue[]
 }
 
-declare module '@deepseek-ai/dsh-session-projection/types' {
-  interface SessionProjectionMap {
-    /** Pending agent input reconstructed from durable inbox splices. */
-    inbox: InboxWireState
-  }
-}
-
 /** Turn and step positions recorded in a Session. */
 export interface TurnBoundaryProjection {
   /** Seq of the open turn's `turn/start`, or null between turns. */
@@ -91,13 +84,6 @@ export interface ModelSelectionProjection {
   readonly lastUsed: ModelSelection | null
   /** Selection the next model step uses; null while the Agent's initial options supply the route. */
   readonly next: ModelSelection | null
-}
-
-declare module '@deepseek-ai/dsh-session-projection/types' {
-  interface SessionProjectionMap {
-    /** Recorded model selection for the next model step and the latest request. */
-    modelSelection: ModelSelectionProjection
-  }
 }
 
 declare module '@deepseek-ai/dsh-session/types' {

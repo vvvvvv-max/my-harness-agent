@@ -16,42 +16,6 @@
     },
     {
       "path": "../../../vendor/schemastery"
-    },
-    {
-      "path": "../../llm/llm"
-    },
-    {
-      "path": "../../core/tools"
-    },
-    {
-      "path": "../../core/agent"
-    },
-    {
-      "path": "../../shell/shell"
-    },
-    {
-      "path": "../../shell/shell-env"
-    },
-    {
-      "path": "../../jobs/jobs"
-    },
-    {
-      "path": "../../core/system-prompt"
-    },
-    {
-      "path": "../../shell/shell-env"
-    },
-    {
-      "path": "../../interaction/user-approval"
-    },
-    {
-      "path": "../../sandbox/sandbox"
-    },
-    {
-      "path": "../../sandbox/sandbox-policy"
-    },
-    {
-      "path": "../../session/working-directory"
     }
   ]
 }

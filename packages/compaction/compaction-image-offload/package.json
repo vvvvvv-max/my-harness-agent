@@ -19,10 +19,6 @@
       "default": "./lib/index.js"
     },
     "./package.json": "./package.json",
-    "./projection": {
-      "types": "./lib/types/projection.d.ts",
-      "default": "./lib/types/projection.js"
-    },
     "./locale/*.json": "./locale/*.json"
   },
   "files": [

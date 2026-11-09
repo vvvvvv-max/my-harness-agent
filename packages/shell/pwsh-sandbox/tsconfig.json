@@ -15,18 +15,6 @@
       "path": "../../../vendor/cordis"
     },
     {
-      "path": "../../util/brand"
-    },
-    {
-      "path": "../../llm/llm"
-    },
-    {
-      "path": "../../sandbox/sandbox"
-    },
-    {
-      "path": "../../sandbox/sandbox-policy"
-    },
-    {
       "path": "../../shell/shell"
     },
     {

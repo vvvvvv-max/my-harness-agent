@@ -13,21 +13,6 @@
     },
     {
       "path": "../../../vendor/cordis"
-    },
-    {
-      "path": "../../../vendor/schemastery"
-    },
-    {
-      "path": "../../subprocess/win32-process"
-    },
-    {
-      "path": "../../subprocess/subprocess"
-    },
-    {
-      "path": "../../util/lazy-require"
-    },
-    {
-      "path": "../../skill/skill"
     }
   ]
 }

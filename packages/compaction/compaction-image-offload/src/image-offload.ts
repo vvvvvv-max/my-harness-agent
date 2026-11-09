@@ -2,7 +2,14 @@
 
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import type { Session, SessionSeq } from '@deepseek-ai/dsh-session'
-import type { ImageOffloadTarget } from './projection.ts'
+
+/** Exact input-image occurrences selected by one durable offload decision. */
+export interface ImageOffloadTarget {
+  /** Current message-producing event containing these occurrences. */
+  seq: SessionSeq
+  /** Zero-based depth-first image indexes within the immutable message. */
+  imageIndexes: number[]
+}
 
 /**
  * Record one decision omitting the oldest retained input-image occurrences.

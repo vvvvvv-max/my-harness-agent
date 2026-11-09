@@ -1,7 +1,7 @@
 /** Cancellation and settlement of complete PTC calls, including nested tools. */
 import type { Context } from '@deepseek-ai/cordis'
 import type { SessionId } from '@deepseek-ai/dsh-session'
-import type { SandboxMode } from '@deepseek-ai/dsh-sandbox'
+import type { SandboxMode } from './sandbox-contract.ts'
 import { toolErrorMessage } from '@deepseek-ai/dsh-tools/pipeline'
 import { CodeRunFailedError } from './errors.ts'
 
@@ -29,9 +29,10 @@ export class PtcCalls {
    */
   constructor(ctx: Context) {
     ctx.on('session/event', (session, event) => {
-      if (event.type !== 'sandbox/mode') return
+      if ((event as unknown as { type: string }).type !== 'sandbox/mode') return
+      const { mode } = (event as unknown as { data: { mode: SandboxMode } }).data
       for (const call of this.calls.get(session.id) ?? []) {
-        if (call.mode !== undefined && call.mode !== event.data.mode) call.controller.abort(new Error('sandbox mode changed'))
+        if (call.mode !== undefined && call.mode !== mode) call.controller.abort(new Error('sandbox mode changed'))
       }
     }, { global: true })
     ctx.effect(() => async () => {
