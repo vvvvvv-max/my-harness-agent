@@ -18,6 +18,8 @@ export { WEB_SEARCH_MAX_QUERIES, WEB_SEARCH_MAX_RESULTS, applyWebSearchTool, for
 export type { WebSearchMeta } from './search.ts'
 export { applyWebFetchTool, formatFetchOutput, parseFetchArgs, presentFetchCall, presentFetchResult, fetchMetaFromValue, fetchMetaFromResult } from './fetch.ts'
 export type { WebFetchMeta } from './fetch.ts'
+export { TavilyWebSearchTool, DEFAULT_TAVILY_SEARCH_TIMEOUT_MS, TAVILY_SEARCH_SUMMARY_MAX_CHARS, createTavilyWebSearchTool, formatTavilySearchOutput } from './tavily-search.ts'
+export type { TavilyWebSearchArgs, TavilyWebSearchOptions, TavilyWebSearchOutput, TavilyWebSearchResult } from './tavily-search.ts'
 
 /** Cordis plugin name used by loader diagnostics. */
 export const name = 'tool-web'
