@@ -1,9 +1,0 @@
-{
-  "deepseek": {
-    "apiKey": "",
-    "model": "deepseek-flash"
-  },
-  "tavily": {
-    "apiKey": ""
-  }
-}
