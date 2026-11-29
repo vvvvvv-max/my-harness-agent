@@ -1,36 +1,18 @@
-import { defineTool } from '@deepseek-ai/dsh-tools'
+import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
+import { createTavilyWebSearchTool } from '@deepseek-ai/dsh-tool-web'
 
-export type SearchResult = { title: string; url: string; content: string }
-
-export async function searchWeb(query: string): Promise<SearchResult[]> {
-  const apiKey = process.env.TAVILY_API_KEY?.trim()
-  if (apiKey === undefined || apiKey.length === 0) throw new Error('TAVILY_API_KEY is required')
-
-  const response = await fetch('https://api.tavily.com/search', {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ query }),
-  })
-  if (!response.ok) throw new Error(`Tavily search failed: ${response.status}`)
-
-  const data = await response.json() as { results?: Array<{ title?: string; url?: string; content?: string; snippet?: string }> }
-  return (data.results ?? []).map(result => ({
-    title: result.title ?? result.url ?? '',
-    url: result.url ?? '',
-    content: result.content ?? result.snippet ?? '',
-  }))
+/** Ensure a Tavily key is present before constructing the tool. */
+function requireApiKey(apiKey: string): string {
+  const value = apiKey.trim()
+  if (value.length === 0) throw new Error('Tavily apiKey is required for web_search')
+  return value
 }
 
-export const webSearchTool = defineTool({
-  name: 'web_search',
-  description: 'Search the web with Tavily.',
-  parameters: { query: { type: 'string', required: true, description: 'The search query.' } },
-  output: {
-    schema: { type: 'string' },
-    render: (_args, text) => [{ type: 'text', text }],
-  },
-  async execute({ query }) {
-    const results = await searchWeb(query)
-    return results.map(result => `- [${result.title}](${result.url})\n${result.content}`).join('\n') || 'No results found.'
-  },
-})
+/**
+ * Build the Tavily-backed `web_search` tool with an explicit API key.
+ * @param apiKey - Tavily API key from config.json.
+ * @returns Registry-ready web-search tool.
+ */
+export function createWebSearchTool(apiKey: string): ToolDefinition {
+  return createTavilyWebSearchTool({ apiKey: requireApiKey(apiKey) })
+}

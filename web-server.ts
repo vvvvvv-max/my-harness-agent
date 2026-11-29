@@ -1,12 +1,13 @@
 /**
  * Minimal web chat UI for the web-research agent.
  *
- * Run from the repository root:
- *   DEEPSEEK_API_KEY=... TAVILY_API_KEY=... pnpm exec tsx web-server.ts
+ * Reads API keys from config.json. Run from the repository root:
+ *   pnpm exec tsx web-server.ts
  */
 
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
-import { assertWebAgentEnvironment, runWebAgent } from './scripts/web-agent-cli.ts'
+import { runWebAgent } from './scripts/web-agent-cli.ts'
+import { loadConfig } from './src/app/config.ts'
 
 const PORT = 3000
 const MAX_BODY_BYTES = 1024 * 1024
@@ -179,7 +180,7 @@ async function handleRequest(request: IncomingMessage, response: ServerResponse)
   sendJson(response, 404, { error: 'not found' })
 }
 
-assertWebAgentEnvironment()
+await loadConfig()
 
 const server = createServer((request, response) => {
   void handleRequest(request, response).catch((error: unknown) => {
