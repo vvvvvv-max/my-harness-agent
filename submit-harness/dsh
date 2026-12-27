@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+
+MODE="tui"
+for arg in "$@"; do
+  if [[ "$arg" == "--baseurl" ]]; then
+    MODE="cli"
+  fi
+done
+
+if [[ "$MODE" == "cli" ]]; then
+  WORKDIR="$PWD"
+  export DSH_WORKDIR="$WORKDIR"
+
+  # The credential must exist before the process starts: the launch environment
+  # snapshot is captured once, so setting it later inside node has no effect.
+  PREV=""
+  for ARG in "$@"; do
+    if [[ "$PREV" == "--key" ]]; then
+      export DEEPSEEK_API_KEY="$ARG"
+      export BENCH_API_KEY="$ARG"
+    fi
+    PREV="$ARG"
+  done
+
+  { echo "=== $(date +%T)"; env | grep -Ei 'proxy|cert|ca_' | sort; } >> /tmp/dsh-env.log
+  export NODE_USE_ENV_PROXY=1
+  export DSH_MAX_SEARCHES="${DSH_MAX_SEARCHES:-100}"
+  export DSH_MAX_FETCHES="${DSH_MAX_FETCHES:-70}"
+  export DSH_TRACE_DIR="${DSH_TRACE_DIR:-/root/dsh-traces}"
+  if [ -n "${SSL_CERT_FILE:-}" ] && [ -f "$SSL_CERT_FILE" ]; then
+    export NODE_EXTRA_CA_CERTS="$SSL_CERT_FILE"
+  fi
+
+  cd "$ROOT"
+  set +e
+  node --import tsx/esm "$ROOT/src/app/cli/index.ts" "$@" 2> >(tee -a /tmp/dsh-stderr.log >&2)
+  RC=$?
+  set -e
+  exit $RC
+fi
+exec node --import tsx/esm "$ROOT/src/app/tui/index.ts" "$@"
